@@ -25,15 +25,18 @@ jobs:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Download ONNX model release asset
+      - name: Download ONNX model release parts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           gh release download "$MODEL_RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --pattern content_guard.onnx \
-            --dir database
+            --pattern 'content_guard.onnx.part-*' \
+            --dir database/model-parts
+          cat database/model-parts/content_guard.onnx.part-* \
+            > database/content_guard.onnx
+          rm -rf database/model-parts
 
       - name: Verify ONNX model checksum
         working-directory: database

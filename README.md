@@ -169,18 +169,16 @@ Git 仓库不包含生成的 `database/content_guard.onnx`。该文件约 409 MB
 
 The generated `database/content_guard.onnx` file is excluded from Git and is approximately 409 MB. The GHCR image already contains the verified public model. Source-based runs must download it from the `model-v1` release or train it locally.
 
-下载并校验 Release 模型：
+下载、重组并校验 Release 模型：
 
-Download and verify the release model:
+Download, reconstruct, and verify the release model:
 
 ```bash
 gh release download model-v1 \
   --repo Du-professor/llm-guard-agent \
-  --pattern content_guard.onnx \
-  --dir database
-cd database
-sha256sum --check ../docker/content_guard.onnx.sha256
-cd ..
+  --pattern 'content_guard.onnx.part-*' \
+  --dir .release-artifacts/model-v1
+python scripts/model_release.py join
 ```
 
 或者自行训练并导出：
@@ -365,7 +363,7 @@ Runtime-generated files excluded from Git include `config/config.yaml`, `databas
 
 The model and source use separate versions:
 
-1. `model-v1` Release 保存 `content_guard.onnx` 和对应 SHA256；模型不进入 Git 历史。 The `model-v1` release stores `content_guard.onnx` and its SHA256 without adding the model to Git history.
+1. `model-v1` Release 保存 64 MiB ONNX 分片和原始模型 SHA256；模型不进入 Git 历史。 The `model-v1` release stores 64 MiB ONNX parts and the original model SHA256 without adding the model to Git history.
 2. 发布 `v*` 源码 Release 时，GitHub Actions 下载并验证模型。 Publishing a `v*` source release makes GitHub Actions download and verify the model.
 3. 工作流先构建并扫描本地镜像，通过后再推送 GHCR。 The workflow builds and scans a local image before pushing to GHCR.
 4. 发布结果包含语义版本、`latest`、commit SHA、SBOM、来源证明和镜像 digest。 The result includes semantic-version tags, `latest`, commit SHA, SBOM, provenance, and an image digest.
@@ -375,12 +373,16 @@ The model and source use separate versions:
 Maintainer command for the initial model release:
 
 ```bash
+python scripts/model_release.py split
 gh release create model-v1 \
-  database/content_guard.onnx \
   docker/content_guard.onnx.sha256 \
   --repo Du-professor/llm-guard-agent \
   --title "Model v1" \
   --notes "ONNX classifier used by the v1 container image."
+for part in .release-artifacts/model-v1/content_guard.onnx.part-*; do
+  gh release upload model-v1 "$part" \
+    --repo Du-professor/llm-guard-agent
+done
 ```
 
 发布源码与镜像：

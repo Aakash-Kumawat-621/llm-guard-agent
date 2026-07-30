@@ -9,6 +9,7 @@ config/config.yaml
 # Runtime data and logs
 logs/
 *.log
+.release-artifacts/
 
 # Compiled binaries and build output
 cmd/llm-guard-agent
