@@ -1,0 +1,11 @@
+torch
+transformers
+onnxruntime
+fastapi
+uvicorn
+numpy
+scikit-learn
+pandas
+matplotlib
+requests
+opencc-python-reimplemented

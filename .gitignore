@@ -1,0 +1,46 @@
+# Local configuration and secrets
+config/config.yaml
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime data and logs
+logs/
+*.log
+
+# Compiled binaries and build output
+cmd/llm-guard-agent
+*.exe
+*.out
+bin/
+dist/
+build/
+
+# Python cache and virtual environments
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Generated model files
+*.onnx
+*.pt
+*.pth
+
+# Test and coverage output
+coverage.out
+.coverage
+htmlcov/
+
+# IDE, editor, and OS files
+.claude/
+.docker-codex/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
