@@ -1,11 +1,13 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
-import onnxruntime as ort
-from transformers import BertTokenizer
-import numpy as np
+import json
 import os
+import sys
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
-app = FastAPI()
+import numpy as np
+import onnxruntime as ort
+from tokenizers import Tokenizer
 
 # ── 集成外部繁简转换工具（opencc-python-reimplemented）──
 try:
@@ -80,24 +82,25 @@ def preprocess_text(text: str) -> str:
     return text
 
 # ── 加载分词器和ONNX模型 ──
-tokenizer = BertTokenizer.from_pretrained("./hf_cache/bert-base-chinese-offline")
-session = ort.InferenceSession("content_guard.onnx")
-with open(os.path.join(os.path.dirname(__file__), "labels.txt"), "r", encoding="utf-8") as f:
+BASE_DIR = Path(__file__).resolve().parent
+tokenizer = Tokenizer.from_file(
+    str(BASE_DIR / "hf_cache" / "bert-base-chinese-offline" / "tokenizer.json")
+)
+tokenizer.enable_truncation(max_length=128, strategy="only_second")
+tokenizer.enable_padding(length=128)
+session = ort.InferenceSession(str(BASE_DIR / "content_guard.onnx"))
+with (BASE_DIR / "labels.txt").open("r", encoding="utf-8") as f:
     label_names = [line.strip() for line in f if line.strip()]
-
-class Query(BaseModel):
-    text: str
 
 SEP_MARKER = " [SEP] "
 
-@app.post("/predict")
-def predict(query: Query):
+def predict_text(text: str):
     # 纯 ASCII 文本（英文打招呼等）跳过 ONNX，交由 rules.yaml 关键词兜底
-    if query.text.isascii():
+    if text.isascii():
         return {"blocked": False, "labels": [], "probs": []}
 
     # 文本预处理：繁简转换 + 文言文规范化
-    text = preprocess_text(query.text)
+    text = preprocess_text(text)
 
     if SEP_MARKER in text:
         # 多轮输入：以第一个 [SEP] 为界拆成 current（Segment A）和 history（Segment B）
@@ -105,24 +108,15 @@ def predict(query: Query):
         idx = text.index(SEP_MARKER)
         current = text[:idx].strip()
         history = text[idx + len(SEP_MARKER):].strip()
-        inputs = tokenizer(
-            current,
-            history,
-            return_tensors="np",
-            max_length=128,
-            padding="max_length",
-            truncation="only_second",
-        )
+        encoding = tokenizer.encode(current, history)
     else:
         # 单轮输入：保持原有行为
-        inputs = tokenizer(
-            text,
-            return_tensors="np",
-            max_length=128,
-            padding="max_length",
-            truncation=True,
-        )
-    ort_inputs = {k: v for k, v in inputs.items()}
+        encoding = tokenizer.encode(text)
+    ort_inputs = {
+        "input_ids": np.asarray([encoding.ids], dtype=np.int64),
+        "attention_mask": np.asarray([encoding.attention_mask], dtype=np.int64),
+        "token_type_ids": np.asarray([encoding.type_ids], dtype=np.int64),
+    }
     ort_outs = session.run(None, ort_inputs)
     probs = ort_outs[0][0]
     # 分类阈值：针对各标签误报/漏检特性分别调优
@@ -147,6 +141,74 @@ def predict(query: Query):
         "probs": probs.tolist()
     }
 
-@app.get("/health")
-def health():
-    return {"status": "ok"}
+class RequestHandler(BaseHTTPRequestHandler):
+    server_version = "llm-guard-onnx"
+    sys_version = ""
+    max_request_bytes = 1024 * 1024
+
+    def _write_json(self, status: HTTPStatus, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        self.send_response(status.value)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if self.path.partition("?")[0] == "/health":
+            self._write_json(HTTPStatus.OK, {"status": "ok"})
+            return
+        self._write_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def do_POST(self) -> None:
+        if self.path.partition("?")[0] != "/predict":
+            self._write_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            return
+
+        try:
+            content_length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            content_length = -1
+        if content_length < 0 or content_length > self.max_request_bytes:
+            self._write_json(HTTPStatus.BAD_REQUEST, {"error": "invalid request"})
+            return
+
+        try:
+            payload = json.loads(self.rfile.read(content_length))
+            text = payload.get("text") if isinstance(payload, dict) else None
+            if not isinstance(text, str):
+                raise ValueError("text must be a string")
+            result = predict_text(text)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            self._write_json(HTTPStatus.BAD_REQUEST, {"error": "invalid request"})
+            return
+        except Exception:
+            print("ONNX prediction failed.", file=sys.stderr)
+            self._write_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "prediction failed"}
+            )
+            return
+
+        self._write_json(HTTPStatus.OK, result)
+
+    def log_message(self, format: str, *args) -> None:
+        # Do not log request paths or user-provided content.
+        return
+
+
+def main() -> None:
+    try:
+        port = int(os.environ.get("LLM_GUARD_ONNX_PORT", "8081"))
+    except ValueError as exc:
+        raise SystemExit("LLM_GUARD_ONNX_PORT must be an integer.") from exc
+    if not 1 <= port <= 65535:
+        raise SystemExit("LLM_GUARD_ONNX_PORT must be between 1 and 65535.")
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), RequestHandler)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

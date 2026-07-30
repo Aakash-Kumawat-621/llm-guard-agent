@@ -1,6 +1,4 @@
-fastapi==0.126.0
 numpy==2.2.6
 onnxruntime==1.23.2
 opencc-python-reimplemented==0.1.7
-transformers==4.57.3
-uvicorn==0.37.0
+tokenizers==0.22.2

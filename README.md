@@ -50,8 +50,8 @@ Current labels are `normal`, `politics`, `porn`, `terror`, `prompt_injection`, a
 
 | 层 / Layer | 技术 / Technologies |
 | --- | --- |
-| 安全网关 / Security gateway | Go 1.24+, `net/http`, YAML |
-| 推理服务 / Inference service | Python 3.10+, FastAPI, ONNX Runtime |
+| 安全网关 / Security gateway | Go 1.26.5+, `net/http`, YAML |
+| 推理服务 / Inference service | Python 3.12+, standard library HTTP server, ONNX Runtime, Tokenizers |
 | 模型训练 / Model training | PyTorch, Transformers, BERT Base Chinese |
 | 数据与评估 / Data and evaluation | pandas, scikit-learn, matplotlib |
 | 前端 / Frontend | HTML, CSS, JavaScript, ECharts |
@@ -262,7 +262,7 @@ Terminal 1, start ONNX inference:
 
 ```bash
 cd database
-uvicorn content_guard_service:app --host 127.0.0.1 --port 8081
+python content_guard_service.py
 ```
 
 终端 2，启动 Go 网关：
@@ -291,9 +291,9 @@ chmod +x start.sh
 ./start.sh
 ```
 
-可通过 `LLM_GUARD_WORKSPACE`、`LLM_GUARD_CONDA_ENV`、`LLM_GUARD_ONNX_HOST`、`LLM_GUARD_ONNX_PORT` 和 `LLM_GUARD_ONNX_HEALTH_URL` 调整脚本行为。
+可通过 `LLM_GUARD_WORKSPACE`、`LLM_GUARD_CONDA_ENV`、`LLM_GUARD_ONNX_PORT` 和 `LLM_GUARD_ONNX_HEALTH_URL` 调整脚本行为。ONNX 服务固定绑定回环地址，避免推理端口暴露到外部网络。
 
-Use `LLM_GUARD_WORKSPACE`, `LLM_GUARD_CONDA_ENV`, `LLM_GUARD_ONNX_HOST`, `LLM_GUARD_ONNX_PORT`, and `LLM_GUARD_ONNX_HEALTH_URL` to customize the script.
+Use `LLM_GUARD_WORKSPACE`, `LLM_GUARD_CONDA_ENV`, `LLM_GUARD_ONNX_PORT`, and `LLM_GUARD_ONNX_HEALTH_URL` to customize the script. The ONNX service always binds to loopback so its inference port is not exposed externally.
 
 ### 请求示例 / Request Example
 
@@ -332,7 +332,7 @@ llm-guard-agent/
 │   ├── config.example.yaml      # Sanitized configuration template
 │   └── rules.yaml               # Rule-based detection policies
 ├── database/
-│   ├── content_guard_service.py # FastAPI ONNX inference service
+│   ├── content_guard_service.py # Loopback-only ONNX inference service
 │   ├── pythroch.py              # Training, evaluation, and ONNX export
 │   ├── ablation_experiment.py   # Ablation evaluation
 │   ├── train_data.csv           # Training data

@@ -31,7 +31,7 @@ cleanup() {
 trap 'cleanup; exit 143' TERM INT
 
 cd /app/database
-uvicorn content_guard_service:app --host 127.0.0.1 --port 8081 &
+python content_guard_service.py &
 onnx_pid=$!
 
 ready=0
