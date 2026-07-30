@@ -1,0 +1,72 @@
+[
+  {
+    "file": "marked.umd.js",
+    "package": "marked",
+    "version": "18.0.7",
+    "license": "MIT",
+    "sha256": "7a1f8c5e7226b75ff16644bdb2c0130d2ae7371e7ea3106c2d6dac77ab0ff7b6"
+  },
+  {
+    "file": "purify.min.js",
+    "package": "dompurify",
+    "version": "3.4.12",
+    "license": "Apache-2.0",
+    "sha256": "c45ba939765574f96cbf35ee9b6d89f73756a17921814425e74b82f7c54603ce"
+  },
+  {
+    "file": "highlight.min.js",
+    "package": "@highlightjs/cdn-assets",
+    "version": "11.11.1",
+    "license": "BSD-3-Clause",
+    "sha256": "c4a399dd6f488bc97a3546e3476747b3e714c99c57b9473154c6fb8d259b9381"
+  },
+  {
+    "file": "highlight-github.min.css",
+    "package": "@highlightjs/cdn-assets",
+    "version": "11.11.1",
+    "license": "BSD-3-Clause",
+    "sha256": "3a9a5def8b9c311e5ae43abde85c63133185eed4f0d9f67fea4b00a8308cf066"
+  },
+  {
+    "file": "echarts.min.js",
+    "package": "echarts",
+    "version": "6.1.0",
+    "license": "Apache-2.0",
+    "sha256": "b66b25aeb4df84e33199dc21694014d336d222cbd9deb0e5a7c14bd6aa0d0fd0"
+  },
+  {
+    "file": "fonts/inter-latin-variable.woff2",
+    "package": "@fontsource-variable/inter",
+    "version": "5.3.0",
+    "license": "OFL-1.1",
+    "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62"
+  },
+  {
+    "file": "fonts/jetbrains-mono-latin-400.woff2",
+    "package": "@fontsource/jetbrains-mono",
+    "version": "5.3.0",
+    "license": "OFL-1.1",
+    "sha256": "14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb"
+  },
+  {
+    "file": "fonts/jetbrains-mono-latin-500.woff2",
+    "package": "@fontsource/jetbrains-mono",
+    "version": "5.3.0",
+    "license": "OFL-1.1",
+    "sha256": "cb182feeed4d798ff6961d3c79f7026279448fca0676438aaecb21f3fc39553a"
+  },
+  {
+    "file": "fonts/jetbrains-mono-latin-600.woff2",
+    "package": "@fontsource/jetbrains-mono",
+    "version": "5.3.0",
+    "license": "OFL-1.1",
+    "sha256": "400c6bfda18d5d14acad1c15d6dcb9f8e13c015e7286317e0b9a482539bef147"
+  },
+  {
+    "file": "fonts.css",
+    "package": "project-generated",
+    "version": "1",
+    "license": "MIT",
+    "sha256": "693bd6233e2087e6a0f9e5c5c0f96bee5f8b17de61e4f944d32f72171df7a76e"
+  }
+]

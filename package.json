@@ -1,0 +1,20 @@
+{
+  "name": "llm-guard-agent-web",
+  "version": "1.0.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "vendor": "node scripts/vendor_frontend.mjs",
+    "check:frontend": "node scripts/check_frontend.mjs",
+    "test": "node --test test/frontend"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "@highlightjs/cdn-assets": "11.11.1",
+    "dompurify": "3.4.12",
+    "echarts": "6.1.0",
+    "jsdom": "26.1.0",
+    "marked": "18.0.7"
+  }
+}

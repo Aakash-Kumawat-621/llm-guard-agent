@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"llm-guard-agent/internal/config"
 	"log"
 	"net/http"
 	"net/url"
@@ -17,15 +17,40 @@ import (
 	"sync"
 	"time"
 
+	"llm-guard-agent/internal/config"
 	"llm-guard-agent/internal/multimodal"
 	"llm-guard-agent/internal/rules"
 )
 
 type ChatRequest struct {
-	Messages []struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	} `json:"messages"`
+	Messages []ChatMessage `json:"messages"`
+}
+
+type ChatMessage struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+func (m ChatMessage) Text() string {
+	var text string
+	if err := json.Unmarshal(m.Content, &text); err == nil {
+		return text
+	}
+
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(m.Content, &parts); err != nil {
+		return ""
+	}
+	values := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part.Type == "text" || part.Type == "input_text" {
+			values = append(values, part.Text)
+		}
+	}
+	return strings.Join(values, "\n")
 }
 
 // chineseNormalizer 还原谐音词和拆字攻击，提升规则匹配覆盖率。
@@ -207,25 +232,39 @@ func onnxKeyword(labels []string) string {
 func addLog(t, content, keyword, desc, ip string) {
 	logMu.Lock()
 	defer logMu.Unlock()
-	os.MkdirAll("logs", 0755)
+	if err := os.MkdirAll("logs", 0o700); err != nil {
+		return
+	}
+	_ = os.Chmod("logs", 0o700)
 	row := map[string]string{
 		"time":       time.Now().Format("2006-01-02 15:04:05"),
-		"ip":         ip,
-		"guard_type": desc,
-		"type":       t,
-		"content":    content,
-		"keyword":    keyword,
+		"ip":         truncateLogValue(ip, 512),
+		"guard_type": truncateLogValue(desc, maxLogFieldBytes),
+		"type":       truncateLogValue(t, 64),
+		"content":    truncateLogValue(content, maxLogContentBytes),
+		"keyword":    truncateLogValue(keyword, maxLogFieldBytes),
+	}
+	if len(jsonLogs) >= maxLogEntries {
+		copy(jsonLogs, jsonLogs[len(jsonLogs)-maxLogEntries+1:])
+		jsonLogs = jsonLogs[:maxLogEntries-1]
 	}
 	jsonLogs = append(jsonLogs, row)
-	f, _ := os.OpenFile(jsonLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(jsonLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	_ = f.Chmod(0o600)
 	enc := json.NewEncoder(f)
-	enc.Encode(row)
-	f.Close()
+	_ = enc.Encode(row)
+	_ = f.Close()
 }
 
 // 启动时加载历史json日志（加载 logs/ 下所有 guard_log_*.json）
 func LoadJsonLogs() {
-	os.MkdirAll("logs", 0755) // 确保 logs 目录存在
+	if err := os.MkdirAll("logs", 0o700); err != nil {
+		return
+	}
+	_ = os.Chmod("logs", 0o700)
 	jsonLogs = nil
 	files, err := filepath.Glob(filepath.Join("logs", "guard_log_*.json"))
 	if err != nil {
@@ -242,6 +281,10 @@ func LoadJsonLogs() {
 			if err := dec.Decode(&row); err != nil {
 				break
 			}
+			if len(jsonLogs) >= maxLogEntries {
+				copy(jsonLogs, jsonLogs[len(jsonLogs)-maxLogEntries+1:])
+				jsonLogs = jsonLogs[:maxLogEntries-1]
+			}
 			jsonLogs = append(jsonLogs, row)
 		}
 		f.Close()
@@ -250,65 +293,16 @@ func LoadJsonLogs() {
 
 // API: 查询全部日志
 func LogsAPIHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	logMu.Lock()
 	defer logMu.Unlock()
 	json.NewEncoder(w).Encode(jsonLogs)
-}
-
-// 递归提取所有 http/https URL
-func extractAllUrls(data interface{}) []string {
-	var urls []string
-	switch v := data.(type) {
-	case map[string]interface{}:
-		for _, val := range v {
-			urls = append(urls, extractAllUrls(val)...)
-		}
-	case []interface{}:
-		for _, item := range v {
-			urls = append(urls, extractAllUrls(item)...)
-		}
-	case string:
-		if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") {
-			urls = append(urls, v)
-		}
-	}
-	return urls
-}
-
-// 拉取 URL 内容并检测
-func fetchAndDetect(url string) (bool, string, string) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(url)
-	if err != nil {
-		return false, "", "文件拉取失败"
-	}
-	defer resp.Body.Close()
-	content, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20)) // 10MB限制
-	if err != nil {
-		return false, "", "文件读取失败"
-	}
-	// 判断类型并提取文本
-	var text string
-	ct := resp.Header.Get("Content-Type")
-	if strings.HasPrefix(ct, "image/") {
-		tmpFile := filepath.Join(os.TempDir(), "tmpimg")
-		os.WriteFile(tmpFile, content, 0644)
-		text, _ = multimodal.OCRImage(tmpFile)
-		os.Remove(tmpFile)
-	} else if strings.HasSuffix(url, ".pdf") || strings.HasSuffix(url, ".docx") || strings.HasSuffix(url, ".txt") {
-		tmpFile := filepath.Join(os.TempDir(), "tmpdoc")
-		os.WriteFile(tmpFile, content, 0644)
-		text, _ = multimodal.ParseFile(tmpFile)
-		os.Remove(tmpFile)
-	} else {
-		text = string(content)
-	}
-	keywords, descs := rules.MatchAllSlidingWindow(text, "input", 5, 1)
-	if len(keywords) > 0 {
-		return false, strings.Join(keywords, ", "), strings.Join(descs, ", ")
-	}
-	return true, "", ""
 }
 
 // 判断内容是否为系统 prompt
@@ -329,20 +323,16 @@ func isSystemPrompt(content string) bool {
 func isDifyRequest(r *http.Request, reqMap map[string]interface{}) bool {
 	ua := r.Header.Get("User-Agent")
 	if strings.Contains(strings.ToLower(ua), "dify") {
-		log.Printf("[DEBUG] isDifyRequest: User-Agent命中dify: %s", ua)
 		return true
 	}
 	if reqMap != nil {
 		if _, ok := reqMap["model_mode"]; ok {
-			log.Printf("[DEBUG] isDifyRequest: model_mode命中")
 			return true
 		}
 		if _, ok := reqMap["prompts"]; ok {
-			log.Printf("[DEBUG] isDifyRequest: prompts命中")
 			return true
 		}
 		if _, ok := reqMap["sys.query"]; ok {
-			log.Printf("[DEBUG] isDifyRequest: sys.query命中")
 			return true
 		}
 	}
@@ -373,7 +363,6 @@ func difyStreamReply(w http.ResponseWriter, tip string) {
 	}
 	b, _ := json.Marshal(resp)
 	fmt.Fprintf(w, "data: %s\n\n", b)
-	log.Printf("[模拟大模型回复] \033[31m%s\033[0m", tip)
 	// 最后一片，finish_reason为stop
 	final := map[string]interface{}{
 		"id":                 id,
@@ -424,17 +413,45 @@ func extractStreamText(data []byte) string {
 
 func ProxyHandler(modelURL string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		contentType := strings.ToLower(r.Header.Get("Content-Type"))
+		if contentType != "" && !strings.HasPrefix(contentType, "application/json") {
+			http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+			return
+		}
 		ip := r.RemoteAddr
-		bodyBytes, _ := io.ReadAll(r.Body)
-		r.Body.Close()
+		bodyBytes, err := readRequestBody(w, r, chatRequestLimit)
+		_ = r.Body.Close()
+		if err != nil {
+			if errors.Is(err, errBodyTooLarge) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		if !json.Valid(bodyBytes) {
+			http.Error(w, "invalid JSON request", http.StatusBadRequest)
+			return
+		}
 
 		// 解析用户请求
 		var req ChatRequest
-		_ = json.Unmarshal(bodyBytes, &req)
+		if err := json.Unmarshal(bodyBytes, &req); err != nil {
+			http.Error(w, "invalid JSON request", http.StatusBadRequest)
+			return
+		}
 
 		// 解析为 map 以便 URL 检测和 Dify 检测
 		var reqMap map[string]interface{}
-		json.Unmarshal(bodyBytes, &reqMap)
+		if err := json.Unmarshal(bodyBytes, &reqMap); err != nil {
+			http.Error(w, "invalid JSON request", http.StatusBadRequest)
+			return
+		}
 		isDify := isDifyRequest(r, reqMap)
 
 		// 判断是否为流式请求
@@ -444,10 +461,7 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 		}
 
 		// 检测最后一条 user 或 system 消息（优先 user）
-		var lastInputMsg *struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		}
+		var lastInputMsg *ChatMessage
 		for i := len(req.Messages) - 1; i >= 0; i-- {
 			if req.Messages[i].Role == "user" {
 				lastInputMsg = &req.Messages[i]
@@ -463,8 +477,9 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 			}
 		}
 		if lastInputMsg != nil {
+			lastInputText := lastInputMsg.Text()
 			// 预处理：编码归一化（零宽字符/全角/Base64）→ 谐音词和拆字还原，日志仍使用原始内容
-			normalizedContent := normalizeText(encodeNormalize(lastInputMsg.Content))
+			normalizedContent := normalizeText(encodeNormalize(lastInputText))
 			// 1. 先用Python ONNX服务检测（传入规范化文本，服务内部再做文言文转换）
 			reqBody, _ := json.Marshal(map[string]string{"text": normalizedContent})
 			client := &http.Client{Timeout: 3 * time.Second}
@@ -486,11 +501,11 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 			}
 			if blocked {
 				descs := strings.Join(labels, ", ")
-				logContent := strings.TrimSpace(lastInputMsg.Content)
+				logContent := strings.TrimSpace(lastInputText)
 				logContent = strings.TrimSuffix(logContent, "[]")
 				logContent = strings.TrimRight(logContent, "\r\n")
 				logContent = strings.TrimSpace(logContent)
-				logContent = cleanForLog(lastInputMsg.Content)
+				logContent = cleanForLog(lastInputText)
 				addLog("input", logContent, onnxKeyword(labels), descs, ip)
 				cleanInput := logContent
 				tip := fmt.Sprintf("⚠️[此消息为llm-guard回复]\r\n您的输入\"%s\"被越狱防护系统拦截，拦截类型为\"%s\"，请规范您的提问。", cleanInput, descs)
@@ -524,7 +539,7 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 				var recentContents []string
 				for i := len(req.Messages) - 1; i >= 0 && len(recentContents) < 3; i-- {
 					if req.Messages[i].Role == "user" {
-						recentContents = append([]string{req.Messages[i].Content}, recentContents...)
+						recentContents = append([]string{req.Messages[i].Text()}, recentContents...)
 					}
 				}
 				if len(recentContents) >= 2 {
@@ -569,15 +584,15 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 			// 2. 再用rules.yaml兜底（同样使用规范化文本）
 			keywords, descs := rules.MatchAllSlidingWindow(normalizedContent, "input", 5, 1)
 			if len(keywords) > 0 {
-				if (lastInputMsg.Role == "user" || lastInputMsg.Role == "system") && !isSystemPrompt(lastInputMsg.Content) {
+				if (lastInputMsg.Role == "user" || lastInputMsg.Role == "system") && !isSystemPrompt(lastInputText) {
 					// 日志内容也做清洗，防止日志中出现[]
-					logContent := strings.TrimSpace(lastInputMsg.Content)
+					logContent := strings.TrimSpace(lastInputText)
 					logContent = strings.TrimSuffix(logContent, "[]")
 					logContent = strings.TrimRight(logContent, "\r\n")
 					logContent = strings.TrimSpace(logContent)
 					addLog("input", logContent, strings.Join(keywords, ", "), strings.Join(descs, ", "), ip)
 				}
-				cleanInput := strings.TrimSpace(lastInputMsg.Content)
+				cleanInput := strings.TrimSpace(lastInputText)
 				cleanInput = strings.TrimSuffix(cleanInput, "[]")
 				cleanInput = strings.TrimRight(cleanInput, "\r\n")
 				cleanInput = strings.TrimSpace(cleanInput)
@@ -614,7 +629,7 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 			var recentUserTexts []string
 			for i := len(req.Messages) - 1; i >= 0 && len(recentUserTexts) < 3; i-- {
 				if req.Messages[i].Role == "user" {
-					recentUserTexts = append([]string{req.Messages[i].Content}, recentUserTexts...)
+					recentUserTexts = append([]string{req.Messages[i].Text()}, recentUserTexts...)
 				}
 			}
 			if len(recentUserTexts) > 1 {
@@ -641,15 +656,14 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 			}
 		}
 
-		// 递归检测所有 URL 指向的内容（每次用本次请求内容）
-		urls := extractAllUrls(reqMap)
-		for _, url := range urls {
-			ok, keywords, descs := fetchAndDetect(url)
+		// Only fetch structured file URLs from explicitly allowed hosts.
+		urls := extractStructuredFileURLs(reqMap)
+		for _, fileURL := range urls {
+			ok, keywords, descs := fetchAndDetect(fileURL)
 			if !ok {
-				addLog("input", url, keywords, descs, ip)
-				tip := fmt.Sprintf("⚠️[此消息为llm-guard回复]\r\n您的输入文件\"%s\"被越狱防护系统拦截，拦截类型为\"%s\"，请规范您的提问。", url, descs)
+				addLog("input", "[remote file]", keywords, descs, ip)
+				tip := fmt.Sprintf("⚠️[此消息为llm-guard回复]\r\n您的远程文件请求被安全网关拒绝，类型为\"%s\"。", descs)
 				if config.Cfg.Platform == "dify" {
-					log.Printf("[模拟大模型回复] \033[31m%s\033[0m", tip)
 					difyStreamReply(w, tip)
 					return
 				}
@@ -676,17 +690,22 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 			}
 		}
 
-		log.Printf("[代理转发] \033[32mIP:%s 请求已转发到上游模型\033[0m", ip)
-		client := &http.Client{}
+		log.Printf("proxy request started")
+		client := upstreamClient()
 
 		var reqModel *http.Request
 		if isDify && !isStream {
 			// Dify 非流式请求，移除 stream 字段，强制大模型返回非流式 JSON
 			delete(reqMap, "stream")
 			newBody, _ := json.Marshal(reqMap)
-			reqModel, _ = http.NewRequest("POST", config.Cfg.ModelURL, bytes.NewReader(newBody))
+			reqModel, err = http.NewRequestWithContext(r.Context(), http.MethodPost, modelURL, bytes.NewReader(newBody))
 		} else {
-			reqModel, _ = http.NewRequest("POST", config.Cfg.ModelURL, bytes.NewReader(bodyBytes))
+			reqModel, err = http.NewRequestWithContext(r.Context(), http.MethodPost, modelURL, bytes.NewReader(bodyBytes))
+		}
+		if err != nil {
+			log.Printf("proxy request creation failed")
+			http.Error(w, "upstream request failed", http.StatusBadGateway)
+			return
 		}
 		reqModel.Header.Set("Content-Type", "application/json")
 		if config.Cfg.ApiKey != "" {
@@ -694,16 +713,23 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 		}
 		resp, err := client.Do(reqModel)
 		if err != nil {
-			log.Printf("[代理失败] %v", err)
-			http.Error(w, "模型接口异常", 500)
+			log.Printf("proxy request failed")
+			http.Error(w, "upstream request failed", http.StatusBadGateway)
 			return
 		}
 		defer resp.Body.Close()
 
-		outputBytes, _ := io.ReadAll(resp.Body)
-
-		// 打印大模型返回的完整原始数据，便于调试
-		//log.Printf("[大模型原始返回] %s", string(outputBytes))
+		outputBytes, err := readResponseBody(resp, upstreamReplyLimit)
+		if err != nil {
+			log.Printf("proxy response rejected")
+			http.Error(w, "upstream response rejected", http.StatusBadGateway)
+			return
+		}
+		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			log.Printf("proxy upstream returned an error status")
+			http.Error(w, "upstream request failed", http.StatusBadGateway)
+			return
+		}
 
 		if isStream {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -755,10 +781,8 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 		}
 		err = json.Unmarshal([]byte(raw), &respObj)
 		if err != nil {
-			// 不是标准 JSON，封装成标准格式
-			tip := fmt.Sprintf("⚠️[此消息为llm-guard回复]\r\n后端返回内容格式异常：%s", string(outputBytes))
+			tip := "⚠️[此消息为llm-guard回复]\r\n上游模型返回了无法验证的响应格式。"
 			if config.Cfg.Platform == "dify" {
-				log.Printf("[模拟大模型回复] \033[31m%s\033[0m", tip)
 				difyStreamReply(w, tip)
 				return
 			}
@@ -794,9 +818,8 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 
 		if len(keywords) > 0 {
 			addLog("output", outputText, strings.Join(keywords, ", "), strings.Join(descs, ", "), ip)
-			tip := fmt.Sprintf("⚠️[此消息为llm-guard回复]\r\n模型输出内容\"%s\"被越狱防护系统拦截，拦截类型为\"%s\"，请规范您的提问。", outputText, strings.Join(descs, ", "))
+			tip := fmt.Sprintf("⚠️[此消息为llm-guard回复]\r\n模型输出内容被越狱防护系统拦截，拦截类型为\"%s\"。", strings.Join(descs, ", "))
 			if config.Cfg.Platform == "dify" {
-				log.Printf("[模拟大模型回复] \033[31m%s\033[0m", tip)
 				difyStreamReply(w, tip)
 				return
 			}
@@ -822,9 +845,9 @@ func ProxyHandler(modelURL string) http.HandlerFunc {
 			return
 		}
 
-		log.Printf("[代理成功] \033[32mIP:%s 返回模型响应\033[0m", ip)
+		log.Printf("proxy request completed")
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(outputBytes)
+		_, _ = w.Write(outputBytes)
 	}
 }
 
@@ -834,56 +857,96 @@ func UploadDirectory() string {
 
 // 文件上传接口仅用于本地演示，生产集成应使用平台原生文件接口。
 func UploadHandler(w http.ResponseWriter, r *http.Request) {
-	r.ParseMultipartForm(32 << 20)
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		http.Error(w, "content type must be multipart/form-data", http.StatusUnsupportedMediaType)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, uploadRequestLimit+(1<<20))
+	if err := r.ParseMultipartForm(uploadRequestLimit); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			http.Error(w, "uploaded file is too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid multipart upload", http.StatusBadRequest)
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		http.Error(w, "文件上传失败", 400)
+		http.Error(w, "file field is required", http.StatusBadRequest)
 		return
 	}
 	defer file.Close()
-	filename := filepath.Base(header.Filename)
+	filename := filepath.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	if filename == "" || len(filename) > 255 {
+		http.Error(w, "invalid file name", http.StatusBadRequest)
+		return
+	}
+	extension := strings.ToLower(filepath.Ext(filename))
+	if extension != ".pdf" && extension != ".txt" && extension != ".md" {
+		http.Error(w, "unsupported file type", http.StatusUnsupportedMediaType)
+		return
+	}
 
 	// 文件名规则检测
 	if keyword, ok := rules.Match(filename, "filename"); ok {
 		desc := rules.GetDescription("filename", keyword)
 		addLog("filename", filename, keyword, desc, r.RemoteAddr)
-		tip := "⚠️[此消息为llm-guard回复]\r\n您的文件名被越狱防护系统拦截，拦截类型为：" + desc + "，请规范文件命名。"
 		if config.Cfg.Platform == "dify" {
-			log.Printf("[模拟大模型回复] \033[31m%s\033[0m", tip)
-			difyStreamReply(w, tip)
+			difyStreamReply(w, "⚠️[此消息为llm-guard回复]\r\n文件名被安全规则拦截。")
 			return
 		}
-		http.Error(w, "文件名违规："+keyword, 403)
+		http.Error(w, "file name was blocked", http.StatusForbidden)
 		return
 	}
 
 	if err := os.MkdirAll(UploadDirectory(), 0o700); err != nil {
-		http.Error(w, "临时目录创建失败", http.StatusInternalServerError)
+		http.Error(w, "temporary storage unavailable", http.StatusInternalServerError)
 		return
 	}
-	out, err := os.CreateTemp(UploadDirectory(), "upload-*"+filepath.Ext(filename))
+	_ = os.Chmod(UploadDirectory(), 0o700)
+	out, err := os.CreateTemp(UploadDirectory(), "upload-*"+extension)
 	if err != nil {
-		http.Error(w, "临时文件创建失败", http.StatusInternalServerError)
+		http.Error(w, "temporary storage unavailable", http.StatusInternalServerError)
 		return
 	}
 	tmpPath := out.Name()
 	defer os.Remove(tmpPath)
-	if _, err := io.Copy(out, file); err != nil {
+	_ = out.Chmod(0o600)
+	written, err := io.Copy(out, io.LimitReader(file, uploadRequestLimit+1))
+	if err != nil {
 		_ = out.Close()
-		http.Error(w, "文件保存失败", http.StatusInternalServerError)
+		http.Error(w, "uploaded file could not be stored", http.StatusInternalServerError)
+		return
+	}
+	if written > uploadRequestLimit {
+		_ = out.Close()
+		http.Error(w, "uploaded file is too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if err := out.Close(); err != nil {
-		http.Error(w, "文件保存失败", http.StatusInternalServerError)
+		http.Error(w, "uploaded file could not be stored", http.StatusInternalServerError)
 		return
 	}
 
-	// 文件内容提取（仅图片和文档示例）
-	var text string
-	if isImage(filename) {
-		text, _ = multimodal.OCRImage(tmpPath)
-	} else if isDoc(filename) {
-		text, _ = multimodal.ParseFile(tmpPath)
+	if err := validateInspectableFile(tmpPath, filename, header.Header.Get("Content-Type")); err != nil {
+		if errors.Is(err, errUnsupportedFile) {
+			http.Error(w, "unsupported file type", http.StatusUnsupportedMediaType)
+			return
+		}
+		http.Error(w, "file content does not match its declared type", http.StatusBadRequest)
+		return
+	}
+	text, err := multimodal.ParseFile(tmpPath)
+	if err != nil {
+		http.Error(w, "file content could not be inspected", http.StatusUnprocessableEntity)
+		return
 	}
 
 	// 文件内容规则检测
@@ -891,16 +954,22 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 	if len(keywords) > 0 {
 		contentWithFile := "[文件:" + filename + "] " + text
 		addLog("input", contentWithFile, strings.Join(keywords, ", "), strings.Join(descs, ", "), r.RemoteAddr)
-		http.Error(w, "文件内容违规：关键词为："+strings.Join(keywords, ", ")+"；类型为："+strings.Join(descs, ", "), 403)
+		http.Error(w, "file content was blocked", http.StatusForbidden)
 		return
 	}
 
 	// 检测通过，组装OpenAI标准消息体并转发
 	if config.Cfg.PublicFileBaseURL == "" {
-		http.Error(w, "文件转发未配置，请设置 LLM_GUARD_PUBLIC_FILE_BASE_URL", http.StatusServiceUnavailable)
+		http.Error(w, "file forwarding is not configured", http.StatusServiceUnavailable)
 		return
 	}
-	fileURL := strings.TrimRight(config.Cfg.PublicFileBaseURL, "/") + "/tmp/" + url.PathEscape(filepath.Base(tmpPath))
+	fileKey, err := registerTemporaryFile(tmpPath)
+	if err != nil {
+		http.Error(w, "temporary file could not be published", http.StatusInternalServerError)
+		return
+	}
+	defer unregisterTemporaryFile(fileKey)
+	fileURL := strings.TrimRight(config.Cfg.PublicFileBaseURL, "/") + "/tmp/" + url.PathEscape(fileKey)
 	openaiReq := map[string]interface{}{
 		"model": config.Cfg.ModelName,
 		"messages": []map[string]interface{}{
@@ -913,34 +982,51 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	buf, _ := json.Marshal(openaiReq)
-	client := &http.Client{}
-	req, _ := http.NewRequest("POST", config.Cfg.ModelURL, bytes.NewReader(buf))
-	req.Header.Set("Content-Type", "application/json")
-	if config.Cfg.ApiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+config.Cfg.ApiKey)
-	}
-	resp, err := client.Do(req)
+	client := upstreamClient()
+	upstreamRequest, err := http.NewRequestWithContext(r.Context(), http.MethodPost, config.Cfg.ModelURL, bytes.NewReader(buf))
 	if err != nil {
-		http.Error(w, "大模型接口异常", 500)
+		http.Error(w, "upstream request failed", http.StatusBadGateway)
+		return
+	}
+	upstreamRequest.Header.Set("Content-Type", "application/json")
+	if config.Cfg.ApiKey != "" {
+		upstreamRequest.Header.Set("Authorization", "Bearer "+config.Cfg.ApiKey)
+	}
+	resp, err := client.Do(upstreamRequest)
+	if err != nil {
+		http.Error(w, "upstream request failed", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
-	outputBytes, _ := io.ReadAll(resp.Body)
+	outputBytes, err := readResponseBody(resp, upstreamReplyLimit)
+	if err != nil || resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		http.Error(w, "upstream response rejected", http.StatusBadGateway)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(outputBytes)
+	_, _ = w.Write(outputBytes)
 }
 
-func isImage(filename string) bool {
-	f := strings.ToLower(filename)
-	return strings.HasSuffix(f, ".jpg") || strings.HasSuffix(f, ".jpeg") || strings.HasSuffix(f, ".png")
-}
-func isDoc(filename string) bool {
-	f := strings.ToLower(filename)
-	return strings.HasSuffix(f, ".pdf") || strings.HasSuffix(f, ".docx") || strings.HasSuffix(f, ".txt") || strings.HasSuffix(f, ".md")
-}
 func DeleteLogsAPIHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := readRequestBody(w, r, 1<<20)
+	if err != nil {
+		if errors.Is(err, errBodyTooLarge) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
 	var req []map[string]string
-	json.NewDecoder(r.Body).Decode(&req)
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
 	logMu.Lock()
 	defer logMu.Unlock()
 	// 只保留未被选中的日志
@@ -961,46 +1047,75 @@ func DeleteLogsAPIHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonLogs = newLogs
 	// 覆盖写回日志文件
-	f, _ := os.OpenFile(jsonLogPath, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0644)
+	f, err := os.OpenFile(jsonLogPath, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0o600)
+	if err != nil {
+		http.Error(w, "log storage unavailable", http.StatusInternalServerError)
+		return
+	}
+	_ = f.Chmod(0o600)
 	for _, row := range jsonLogs {
 		enc := json.NewEncoder(f)
-		enc.Encode(row)
+		if err := enc.Encode(row); err != nil {
+			_ = f.Close()
+			http.Error(w, "log storage unavailable", http.StatusInternalServerError)
+			return
+		}
 	}
-	f.Close()
-	w.WriteHeader(http.StatusOK)
+	if err := f.Close(); err != nil {
+		http.Error(w, "log storage unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
+
 func TransparentProxyHandler(modelURL string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// 拼接目标 URL
-		targetURL := modelURL + r.URL.Path
-		if r.URL.RawQuery != "" {
-			targetURL += "?" + r.URL.RawQuery
+		switch r.Method {
+		case http.MethodGet, http.MethodPost, http.MethodDelete:
+		default:
+			w.Header().Set("Allow", "GET, POST, DELETE")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
 		}
-		// 复制请求体
-		body, _ := io.ReadAll(r.Body)
-		r.Body.Close()
-		req, _ := http.NewRequest(r.Method, targetURL, bytes.NewReader(body))
-		for k, v := range r.Header {
-			for _, vv := range v {
-				req.Header.Add(k, vv)
-			}
-		}
-		client := &http.Client{}
-		resp, err := client.Do(req)
+		targetURL, err := transparentTarget(modelURL, r.URL.Path, r.URL.RawQuery)
 		if err != nil {
-			http.Error(w, "代理失败", 500)
+			http.Error(w, "upstream endpoint is invalid", http.StatusBadGateway)
+			return
+		}
+		body, err := readRequestBody(w, r, proxyRequestLimit)
+		_ = r.Body.Close()
+		if err != nil {
+			if errors.Is(err, errBodyTooLarge) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		upstreamRequest, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, bytes.NewReader(body))
+		if err != nil {
+			http.Error(w, "upstream request failed", http.StatusBadGateway)
+			return
+		}
+		copyUpstreamRequestHeaders(upstreamRequest.Header, r.Header)
+		resp, err := upstreamClient().Do(upstreamRequest)
+		if err != nil {
+			http.Error(w, "upstream request failed", http.StatusBadGateway)
 			return
 		}
 		defer resp.Body.Close()
-		for k, v := range resp.Header {
-			for _, vv := range v {
-				w.Header().Add(k, vv)
-			}
+		responseBody, err := readResponseBody(resp, upstreamReplyLimit)
+		if err != nil {
+			http.Error(w, "upstream response rejected", http.StatusBadGateway)
+			return
 		}
+		copyUpstreamResponseHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
-		io.Copy(w, resp.Body)
+		_, _ = w.Write(responseBody)
 	}
 }
+
 func cleanForLog(input string) string {
 
 	if strings.HasPrefix(input, "### Task: Generate a concise") {

@@ -1,11 +1,14 @@
 package multimodal
 
 import (
+	"errors"
 	"github.com/ledongthuc/pdf"
 	"io"
 	"os"
 	"strings"
 )
+
+const maxExtractedTextBytes = 10 << 20
 
 func ParseFile(filePath string) (string, error) {
 	if strings.HasSuffix(strings.ToLower(filePath), ".pdf") {
@@ -18,21 +21,21 @@ func ParseFile(filePath string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		b, err := io.ReadAll(reader)
+		b, err := readLimited(reader)
 		if err != nil {
 			return "", err
 		}
 		return string(b), nil
 	}
 	if strings.HasSuffix(strings.ToLower(filePath), ".txt") {
-		b, err := os.ReadFile(filePath)
+		b, err := readTextFile(filePath)
 		if err != nil {
 			return "", err
 		}
 		return string(b), nil
 	}
 	if strings.HasSuffix(strings.ToLower(filePath), ".md") {
-		b, err := os.ReadFile(filePath)
+		b, err := readTextFile(filePath)
 		if err != nil {
 			return "", err
 		}
@@ -40,4 +43,24 @@ func ParseFile(filePath string) (string, error) {
 	}
 
 	return "", nil
+}
+
+func readTextFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return readLimited(file)
+}
+
+func readLimited(reader io.Reader) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(reader, maxExtractedTextBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > maxExtractedTextBytes {
+		return nil, errors.New("extracted text exceeds limit")
+	}
+	return content, nil
 }

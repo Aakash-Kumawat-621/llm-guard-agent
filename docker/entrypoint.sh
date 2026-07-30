@@ -8,12 +8,22 @@ if [ -z "${LLM_GUARD_MODEL_URL:-}" ]; then
     exit 64
 fi
 
+if [ -z "${LLM_GUARD_DASHBOARD_TOKEN:-}" ]; then
+    echo "LLM_GUARD_DASHBOARD_TOKEN is required." >&2
+    exit 64
+fi
+
 if [ ! -r /app/database/content_guard.onnx ]; then
     echo "The ONNX model is missing from the image." >&2
     exit 66
 fi
 
 mkdir -p /app/logs /tmp/llm-guard-uploads
+chmod 0700 /tmp/llm-guard-uploads
+if ! chmod 0700 /app/logs 2>/dev/null || [ ! -w /app/logs ]; then
+    echo "The log directory must be writable by container UID 10001." >&2
+    exit 73
+fi
 
 onnx_pid=""
 agent_pid=""

@@ -1,31 +1,26 @@
 # LLM Guard Agent
 
-面向大语言模型应用的本地安全网关，组合 Go 代理、规则检测和 BERT ONNX 多标签分类，对单轮及多轮输入进行越狱与内容风险检测。
+面向 OpenAI 兼容大模型应用的本地安全网关。项目组合 Go 代理、YAML 规则检测与 BERT ONNX 多标签分类，对单轮、多轮和文件输入进行越狱与内容风险检测。
 
-A local security gateway for large-language-model applications. It combines a Go proxy, rule-based detection, and BERT ONNX multi-label classification to inspect single-turn and multi-turn inputs for jailbreak and content risks.
-
-> [!WARNING]
-> 本项目是毕业设计与安全研究原型，不应在缺少身份认证、TLS、访问控制和日志治理的情况下直接暴露到公网。
->
-> This project is a graduation-project and security-research prototype. Do not expose it directly to the public Internet without authentication, TLS, access control, and proper log governance.
+A local security gateway for OpenAI-compatible LLM applications. It combines a Go proxy, YAML rules, and BERT ONNX multi-label classification to inspect single-turn, multi-turn, and file inputs for jailbreak and content risks.
 
 ## 项目简介 / Overview
 
-LLM Guard Agent 位于客户端与 OpenAI 兼容的大模型接口之间。请求先经过文本规范化、ONNX 分类和 YAML 规则检测；命中风险时返回与平台适配的拦截响应，否则透明转发到上游模型。系统还提供文件内容检测、风险日志 API 和本地可视化页面。
+LLM Guard Agent 部署在客户端和上游模型之间。聊天请求先经过文本规范化、ONNX 分类和规则检测；命中风险时返回兼容 OpenAI 的拦截响应，否则转发至用户配置的上游接口。项目同时提供受 Basic Auth 保护的聊天演示和风险日志看板。
 
-LLM Guard Agent sits between a client and an OpenAI-compatible model endpoint. Requests pass through text normalization, ONNX classification, and YAML rules. Risky requests receive a platform-compatible blocking response, while safe requests are forwarded upstream. The project also provides file-content inspection, risk-log APIs, and a local dashboard.
+LLM Guard Agent sits between clients and an upstream model. Chat requests pass through text normalization, ONNX classification, and rule inspection. Risky requests receive an OpenAI-compatible blocking response; safe requests are forwarded to the user-configured upstream endpoint. A Basic-Auth-protected chat demo and risk dashboard are included.
 
 ```mermaid
 flowchart LR
-    A["Client / 客户端"] --> B["Go Security Gateway / Go 安全网关"]
+    A["Client / 客户端"] --> B["Go gateway :1079 / 安全网关"]
     B --> C["Normalization / 文本规范化"]
-    C --> D["ONNX Classifier / ONNX 分类器"]
-    C --> E["YAML Rules / YAML 规则"]
-    D --> F{"Risk detected? / 是否命中风险"}
+    C --> D["ONNX classifier / ONNX 分类"]
+    C --> E["YAML rules / YAML 规则"]
+    D --> F{"Risk detected? / 命中风险？"}
     E --> F
     F -->|Yes| G["Block and log / 拦截并记录"]
-    F -->|No| H["Upstream LLM / 上游大模型"]
-    G --> I["Dashboard / 日志看板"]
+    F -->|No| H["Upstream LLM / 上游模型"]
+    G --> I["Authenticated dashboard :8888 / 鉴权看板"]
     H --> A
 ```
 
@@ -33,125 +28,157 @@ flowchart LR
 
 | 功能 / Feature | 说明 / Description |
 | --- | --- |
-| OpenAI 兼容代理 / OpenAI-compatible proxy | 处理 `/v1/chat/completions`，并透明转发其他 `/v1/*` 请求。 Handles `/v1/chat/completions` and transparently forwards other `/v1/*` routes. |
-| 混合检测 / Hybrid detection | 结合 ONNX 多标签分类与 YAML 关键词规则。 Combines ONNX multi-label classification with YAML keyword rules. |
-| 多轮检测 / Multi-turn inspection | 分析当前消息与近期对话上下文，识别分步诱导和越狱。 Inspects the current message and recent context for staged attacks and jailbreaks. |
-| 文本规范化 / Text normalization | 处理编码混淆、繁简转换及部分变体表达。 Handles encoded obfuscation, Traditional-to-Simplified conversion, and selected language variants. |
-| 文件检测 / File inspection | 支持上传并提取 PDF、TXT 和 Markdown 文本。 Extracts and inspects PDF, TXT, and Markdown uploads. |
-| 风险日志 / Risk logs | 提供本地 JSON 日志、查询与清理接口。 Provides local JSON logs plus query and deletion APIs. |
-| 平台适配 / Platform adaptation | 支持 Open WebUI、Dify、n8n 等响应格式适配。 Adapts blocking responses for Open WebUI, Dify, n8n, and similar clients. |
-| 可视化界面 / Dashboard | 提供本地聊天演示页和检测日志看板。 Includes a local chat demo and detection dashboard. |
+| OpenAI 兼容代理 / OpenAI-compatible proxy | 检测 `/v1/chat/completions`，透明转发受限的其他 `/v1/*` 请求。 Inspects `/v1/chat/completions` and transparently forwards other restricted `/v1/*` requests. |
+| 混合检测 / Hybrid detection | 组合 ONNX 多标签分类与 YAML 规则。 Combines ONNX multi-label classification with YAML rules. |
+| 多轮检测 / Multi-turn inspection | 检查当前输入和近期上下文中的分步诱导与越狱行为。 Detects staged attacks and jailbreak attempts across recent context. |
+| 文本规范化 / Text normalization | 处理零宽字符、编码混淆、繁简转换及部分变体表达。 Handles zero-width characters, encoded obfuscation, Traditional Chinese, and selected variants. |
+| 文件检测 / File inspection | 仅接受并解析 PDF、UTF-8 TXT 和 Markdown；图片与 DOCX 返回 `415`。 Accepts only PDF, UTF-8 TXT, and Markdown; images and DOCX return `415`. |
+| 远程文件防护 / Remote-file protection | 默认禁止远程抓取，仅精确允许配置的主机，并限制协议、重定向、大小和超时。 Remote fetches are denied by default and constrained by exact hosts, schemes, redirects, size, and timeout. |
+| 风险日志 / Risk logs | 风险内容和来源 IP 写入权限受限的本地日志，并只通过鉴权看板访问。 Risk content and source IPs are written to permission-restricted local logs available only through the authenticated dashboard. |
+| 本地化前端 / Offline frontend | Marked、DOMPurify、Highlight.js、ECharts 和字体均内置，无第三方浏览器请求。 Marked, DOMPurify, Highlight.js, ECharts, and fonts are bundled with no third-party browser requests. |
 
-当前标签包括 `normal`、`politics`、`porn`、`terror`、`prompt_injection` 和 `scam`。
+模型标签为 `normal`、`politics`、`porn`、`terror`、`prompt_injection` 和 `scam`。
 
-Current labels are `normal`, `politics`, `porn`, `terror`, `prompt_injection`, and `scam`.
+Model labels are `normal`, `politics`, `porn`, `terror`, `prompt_injection`, and `scam`.
 
-## 技术栈 / Technology Stack
+## Docker 一键启动 / Docker Quick Start
 
-| 层 / Layer | 技术 / Technologies |
-| --- | --- |
-| 安全网关 / Security gateway | Go 1.26.5+, `net/http`, YAML |
-| 推理服务 / Inference service | Python 3.12+, standard library HTTP server, ONNX Runtime, Tokenizers |
-| 模型训练 / Model training | PyTorch, Transformers, BERT Base Chinese |
-| 数据与评估 / Data and evaluation | pandas, scikit-learn, matplotlib |
-| 前端 / Frontend | HTML, CSS, JavaScript, ECharts |
+公开 GHCR 镜像包含 Go 网关、Python ONNX 服务、离线 tokenizer、规则、前端和校验后的公开模型。镜像不包含上游大模型、真实凭证、本地配置或历史日志。
 
-## Docker 快速启动 / Docker Quick Start
+The public GHCR image contains the Go gateway, Python ONNX service, offline tokenizer, rules, frontend assets, and the verified public model. It contains no upstream LLM, real credentials, local configuration, or historical logs.
 
-公开镜像包含 Go 网关、Python ONNX 推理服务、离线 tokenizer、规则和 ONNX 模型。镜像不包含上游大模型，也不包含任何真实 API Key、服务器地址或历史日志。
+### 1. 创建运行配置 / Create Runtime Configuration
 
-The public image includes the Go gateway, Python ONNX inference service, offline tokenizer, rules, and ONNX model. It does not include an upstream LLM, real API keys, deployment addresses, or historical logs.
-
-创建本地 `.env` 文件：
-
-Create a local `.env` file:
-
-```dotenv
-LLM_GUARD_MODEL_URL=<UPSTREAM_OPENAI_URL>
-LLM_GUARD_MODEL_NAME=<UPSTREAM_MODEL_NAME>
-LLM_GUARD_API_KEY=<YOUR_API_KEY>
-LLM_GUARD_PLATFORM=openwebui
+```bash
+cp .env.example .env
 ```
 
-`.env` 已被 `.gitignore` 排除。API Key 可选；如果上游不需要认证，请删除对应行。`LLM_GUARD_MODEL_URL` 必填，缺失时容器会拒绝启动。
+Windows PowerShell:
 
-`.env` is excluded by `.gitignore`. The API key is optional; remove that line when the upstream does not require authentication. `LLM_GUARD_MODEL_URL` is required and the container refuses to start without it.
+```powershell
+Copy-Item .env.example .env
+```
 
-执行一条命令自动拉取并启动：
+编辑 `.env` 并填写留空的必填值。下方代码块仅是脱敏格式示例，尖括号占位符不得原样使用。上游地址必须是完整的 HTTP(S) `/v1/chat/completions` 端点；看板令牌至少 16 字节，建议使用 32 字节随机值。
 
-Run one command to pull and start the image:
+Edit `.env` and fill in the blank required values. The block below is a redacted format example only; do not use the angle-bracket placeholders literally. The upstream URL must be a complete HTTP(S) `/v1/chat/completions` endpoint. The dashboard token must contain at least 16 bytes; a random 32-byte value is recommended.
+
+```dotenv
+LLM_GUARD_MODEL_URL=<UPSTREAM_OPENAI_CHAT_COMPLETIONS_URL>
+LLM_GUARD_MODEL_NAME=<UPSTREAM_MODEL_NAME>
+LLM_GUARD_API_KEY=<YOUR_OPTIONAL_API_KEY>
+LLM_GUARD_DASHBOARD_TOKEN=<GENERATE_A_RANDOM_DASHBOARD_TOKEN>
+LLM_GUARD_PLATFORM=openwebui
+LLM_GUARD_ALLOWED_FETCH_HOSTS=
+LLM_GUARD_UPSTREAM_TIMEOUT=120s
+```
+
+生成随机看板令牌 / Generate a random dashboard token:
+
+```bash
+openssl rand -hex 32
+```
+
+`.env` 已由 `.gitignore` 排除。上游无需认证时删除 `LLM_GUARD_API_KEY` 行，不要填写空的真实凭证。
+
+`.env` is excluded by `.gitignore`. Remove `LLM_GUARD_API_KEY` when the upstream needs no authentication; never place real credentials in committed files.
+
+### 2. 启动 / Start
+
+使用加固的 Compose 配置：
+
+Use the hardened Compose configuration:
+
+```bash
+docker compose up -d
+```
+
+或直接运行：
+
+Or run directly:
 
 ```bash
 docker run -d --name llm-guard-agent \
   --read-only \
-  --tmpfs /tmp:rw,noexec,nosuid \
-  --tmpfs /app/logs:rw,noexec,nosuid,size=64m \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
+  --tmpfs /app/logs:rw,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=64m \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
   -p 127.0.0.1:1079:1079 \
   -p 127.0.0.1:8888:8888 \
   --env-file .env \
   ghcr.io/du-professor/llm-guard-agent:latest
 ```
 
-默认仅绑定本机回环地址。网关地址为 `http://localhost:1079`，日志看板为 `http://localhost:8888/index.html`，健康检查为 `http://localhost:1079/healthz`。这些端口是项目的本地接口约定，不是生产基础设施信息。
+### 3. 访问 / Access
 
-The ports bind to the local loopback interface by default. The gateway is available at `http://localhost:1079`, the dashboard at `http://localhost:8888/index.html`, and health status at `http://localhost:1079/healthz`. These ports are local interface defaults, not production infrastructure details.
+| 地址 / URL | 用途 / Purpose |
+| --- | --- |
+| `http://localhost:1079/healthz` | 网关与内部 ONNX 健康检查。 Gateway and internal ONNX health check. |
+| `http://localhost:8888/chat.html` | 受保护的聊天演示。 Protected chat demo. |
+| `http://localhost:8888/index.html` | 受保护的风险日志看板。 Protected risk dashboard. |
 
-生产部署建议锁定不可变 digest：
+浏览器会显示 Basic Auth 登录框。固定用户名为 `llm-guard`，密码是 `.env` 中的 `LLM_GUARD_DASHBOARD_TOKEN`。
 
-Pin an immutable digest for production deployments:
+The browser displays a Basic Auth prompt. Use the fixed username `llm-guard` and the `LLM_GUARD_DASHBOARD_TOKEN` value from `.env` as the password.
+
+默认只绑定本机回环地址。`1079` 和 `8888` 是公开接口约定，不代表真实基础设施。ONNX 端口只监听容器回环地址且不发布。
+
+Both ports bind to local loopback by default. `1079` and `8888` are public interface conventions, not real infrastructure details. The ONNX port listens only on container loopback and is not published.
+
+需要可复现部署时锁定发布页提供的不可变摘要：
+
+Pin the immutable digest from the release page for reproducible deployments:
 
 ```bash
 docker pull ghcr.io/du-professor/llm-guard-agent@sha256:<IMAGE_DIGEST>
 ```
 
-默认日志保存在临时文件系统中，删除容器后即消失。如需持久化，可将 `/app/logs` 挂载到 Docker volume，但其中可能包含用户输入和来源 IP，必须按敏感数据管理。
+## 安装步骤 / Source Installation
 
-Logs are stored in a temporary filesystem by default and disappear with the container. To persist them, mount `/app/logs` to a Docker volume, but treat that volume as sensitive because it may contain user input and source IP addresses.
+### 前置条件 / Prerequisites
 
-## 安装步骤 / Installation
+- Go `1.26.5+`
+- Python `3.12`
+- GitHub CLI，可选，用于下载模型 / GitHub CLI, optional, for model download
+- Node.js `20.15.1`，仅用于重新生成或测试前端资产 / Node.js `20.15.1`, only for regenerating or testing frontend assets
 
-### 1. 获取代码 / Clone
+### 1. 获取源码 / Clone
 
 ```bash
 git clone https://github.com/Du-professor/llm-guard-agent.git
 cd llm-guard-agent
 ```
 
-### 2. 安装 Python 依赖 / Install Python Dependencies
-
-Linux 或 macOS：
+### 2. 安装最小推理依赖 / Install Minimal Inference Dependencies
 
 Linux or macOS:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r database/requirements.txt
+python -m pip install --no-deps --require-hashes \
+  -r database/requirements-runtime.txt
 ```
-
-Windows PowerShell：
 
 Windows PowerShell:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r database\requirements.txt
+python -m pip install --no-deps --require-hashes `
+  -r database\requirements-runtime.txt
 ```
 
+`requirements-runtime.txt` 锁定 Python 3.12 的 Linux AMD64 与 Windows AMD64 wheel 哈希。容器发布必须使用该哈希锁文件。
+
+`requirements-runtime.txt` pins Python 3.12 wheel hashes for Linux AMD64 and Windows AMD64. Container releases must use this hashed lock file.
+
 ### 3. 创建本地配置 / Create Local Configuration
-
-Linux 或 macOS：
-
-Linux or macOS:
 
 ```bash
 cp config/config.example.yaml config/config.yaml
 ```
-
-Windows PowerShell：
 
 Windows PowerShell:
 
@@ -159,19 +186,19 @@ Windows PowerShell:
 Copy-Item config\config.example.yaml config\config.yaml
 ```
 
-`config/config.yaml` 已被 Git 忽略，可安全保存本机地址和凭证。不要将真实配置改写到 `config/config.example.yaml`。
+`config/config.yaml` 和 `.env` 均不会被 Git 跟踪。将真实值保留在这些本地文件或运行时环境变量中。
 
-`config/config.yaml` is ignored by Git and may hold local endpoints and credentials. Never put real values in `config/config.example.yaml`.
+Neither `config/config.yaml` nor `.env` is tracked by Git. Keep real values in these local files or runtime environment variables.
 
-### 4. 准备 ONNX 模型 / Prepare the ONNX Model
+### 4. 获取 ONNX 模型 / Obtain the ONNX Model
 
-Git 仓库不包含生成的 `database/content_guard.onnx`。该文件约 409 MB，已通过 `.gitignore` 排除。GHCR 镜像已经内置校验后的公开模型；仅源码运行时需要从 `model-v1` Release 下载或自行训练。
+Git 历史不包含 `database/content_guard.onnx`。`model-v1` Release 中的七个 `content_guard.onnx.part-*` 文件是同一模型按顺序切分的分片，不是七个重复模型；前六片各 64 MiB，最后一片为剩余内容，分片哈希自然各不相同。
 
-The generated `database/content_guard.onnx` file is excluded from Git and is approximately 409 MB. The GHCR image already contains the verified public model. Source-based runs must download it from the `model-v1` release or train it locally.
+Git history does not contain `database/content_guard.onnx`. The seven `content_guard.onnx.part-*` assets in the `model-v1` release are sequential chunks of one model, not seven duplicate models. The first six are 64 MiB each and the final part contains the remainder, so every part has a different hash.
 
-下载、重组并校验 Release 模型：
+下载、重组并自动校验：
 
-Download, reconstruct, and verify the release model:
+Download, reconstruct, and verify automatically:
 
 ```bash
 gh release download model-v1 \
@@ -181,119 +208,80 @@ gh release download model-v1 \
 python scripts/model_release.py join
 ```
 
-或者自行训练并导出：
+最终文件信息 / Expected reconstructed file:
 
-Alternatively, train and export it locally:
+| 项目 / Item | 值 / Value |
+| --- | --- |
+| 路径 / Path | `database/content_guard.onnx` |
+| 大小 / Size | `409,317,722` bytes |
+| SHA256 | `5dc3f115063966f8bfff2f19ff3402381625ef383cc981d05cf51b672671488f` |
+
+手动校验 / Manual verification:
 
 ```bash
 cd database
-python pythroch.py
-cd ..
+sha256sum --check ../docker/content_guard.onnx.sha256
 ```
 
-训练脚本会使用 `train_data.csv` 和 `adversarial_test.csv`，下载或读取 `bert-base-chinese`，完成训练、评估并将模型导出到 `database/content_guard.onnx`。训练需要较多内存和时间，建议使用 CUDA GPU；CPU 也可运行但会明显更慢。
+Windows PowerShell:
 
-The training script uses `train_data.csv` and `adversarial_test.csv`, downloads or loads `bert-base-chinese`, trains and evaluates the classifier, and exports `database/content_guard.onnx`. Training is memory- and compute-intensive; a CUDA GPU is recommended, while CPU training is supported but substantially slower.
+```powershell
+(Get-FileHash database\content_guard.onnx -Algorithm SHA256).Hash.ToLowerInvariant()
+```
 
 ## 配置 / Configuration
 
-示例 YAML：
+环境变量覆盖 YAML。空环境变量也会覆盖可选 YAML 值，因此可显式清除本地 API Key。
 
-Example YAML:
+Environment variables override YAML. Empty environment variables also override optional YAML values, allowing a local API key to be explicitly cleared.
 
-```yaml
-Listen: ":1079"
-WebListen: ":8888"
-onnx_url: "http://localhost:8081/predict"
-onnx_health_url: "http://localhost:8081/health"
-model_url: ""
-model_name: "your-local-model"
-api_key: ""
-rules_file: "config/rules.yaml"
-platform: "openwebui"
-public_file_base_url: ""
-```
+| 环境变量 / Environment variable | 必填 / Required | 用途 / Purpose |
+| --- | --- | --- |
+| `LLM_GUARD_CONFIG` | No | 配置文件路径，默认 `config/config.yaml`。 Configuration path; default `config/config.yaml`. |
+| `LLM_GUARD_LISTEN` | No | 网关监听地址。 Gateway listen address. |
+| `LLM_GUARD_WEB_LISTEN` | No | 看板监听地址。 Dashboard listen address. |
+| `LLM_GUARD_ONNX_URL` | No | 内部 ONNX 推理端点。 Internal ONNX inference endpoint. |
+| `LLM_GUARD_ONNX_HEALTH_URL` | No | 内部 ONNX 健康端点。 Internal ONNX health endpoint. |
+| `LLM_GUARD_MODEL_URL` | Yes | 完整的上游 `/v1/chat/completions` URL。 Complete upstream `/v1/chat/completions` URL. |
+| `LLM_GUARD_MODEL_NAME` | No | 传给上游及拦截响应的模型名称。 Model name used upstream and in blocking responses. |
+| `LLM_GUARD_API_KEY` | No | 上游认证凭证；不会写入日志。 Upstream credential; never written to logs. |
+| `LLM_GUARD_DASHBOARD_TOKEN` | Yes | 8888 端口 Basic Auth 密码，16 至 4096 字节。 Basic Auth password for port 8888, 16 to 4096 bytes. |
+| `LLM_GUARD_RULES_FILE` | No | YAML 规则文件路径。 YAML rules path. |
+| `LLM_GUARD_PLATFORM` | No | `openwebui`、`dify` 等拦截响应适配。 Blocking-response adaptation such as `openwebui` or `dify`. |
+| `LLM_GUARD_ALLOWED_FETCH_HOSTS` | No | 逗号分隔的精确 `host` 或 `host:port`；默认空即禁止远程抓取。 Comma-separated exact `host` or `host:port`; empty denies remote fetches. |
+| `LLM_GUARD_UPSTREAM_TIMEOUT` | No | 上游总超时，默认 `120s`，最大 `30m`。 Total upstream timeout; default `120s`, maximum `30m`. |
+| `LLM_GUARD_PUBLIC_FILE_BASE_URL` | No | 上传文件临时回调基地址；未设置时 `/v1/upload` 检测后返回 `503`，不会转发。 Temporary callback base URL; when unset, `/v1/upload` inspects then returns `503` without forwarding. |
 
-环境变量会覆盖 YAML 中的对应值：
+`LLM_GUARD_ALLOWED_FETCH_HOSTS` 不支持通配符。只解析结构化 `file_url`、`image_url` 或 `input_file` URL，普通聊天文本中的 URL 不会被抓取。请求仅允许 HTTP/HTTPS、最多三次重定向、10 MiB 响应和 10 秒总超时。
 
-Environment variables override matching YAML values:
+`LLM_GUARD_ALLOWED_FETCH_HOSTS` does not support wildcards. Only structured `file_url`, `image_url`, or `input_file` URLs are considered; URLs in ordinary chat text are never fetched. Fetches are limited to HTTP/HTTPS, three redirects, 10 MiB, and ten seconds.
 
-| 环境变量 / Environment variable | 用途 / Purpose |
-| --- | --- |
-| `LLM_GUARD_CONFIG` | 配置文件路径，默认 `config/config.yaml`。 Configuration path; defaults to `config/config.yaml`. |
-| `LLM_GUARD_LISTEN` | Go 网关监听地址。 Go gateway listen address. |
-| `LLM_GUARD_WEB_LISTEN` | Web 页面监听地址。 Dashboard listen address. |
-| `LLM_GUARD_ONNX_URL` | ONNX 推理接口地址。 ONNX inference endpoint. |
-| `LLM_GUARD_ONNX_HEALTH_URL` | ONNX 健康检查地址。 ONNX health endpoint. |
-| `LLM_GUARD_MODEL_URL` | 上游 OpenAI 兼容接口。 Upstream OpenAI-compatible endpoint. |
-| `LLM_GUARD_MODEL_NAME` | 上游模型名称。 Upstream model name. |
-| `LLM_GUARD_API_KEY` | 上游 API 凭证。 Upstream API credential. |
-| `LLM_GUARD_RULES_FILE` | YAML 规则文件路径。 YAML rules path. |
-| `LLM_GUARD_PLATFORM` | 拦截响应适配平台。 Blocking-response platform. |
-| `LLM_GUARD_PUBLIC_FILE_BASE_URL` | 可选的上传文件公开基地址；未配置时文件转发接口返回 503。 Optional public base URL for uploaded files; file forwarding returns 503 when unset. |
+## 使用方法与 API / Usage and API
 
-Bash 脱敏示例：
+### 本地源码运行 / Run from Source
 
-Sanitized Bash example:
-
-```bash
-export LLM_GUARD_MODEL_URL="<UPSTREAM_OPENAI_URL>"
-export LLM_GUARD_API_KEY="<YOUR_API_KEY>"
-export LLM_GUARD_PLATFORM="openwebui"
-```
-
-PowerShell 脱敏示例：
-
-Sanitized PowerShell example:
-
-```powershell
-$env:LLM_GUARD_MODEL_URL = "<UPSTREAM_OPENAI_URL>"
-$env:LLM_GUARD_API_KEY = "<YOUR_API_KEY>"
-$env:LLM_GUARD_PLATFORM = "openwebui"
-```
-
-## 使用方法 / Usage
-
-### 分别启动服务 / Start Services Separately
-
-终端 1，启动 ONNX 服务：
-
-Terminal 1, start ONNX inference:
+Terminal 1:
 
 ```bash
 cd database
 python content_guard_service.py
 ```
 
-终端 2，启动 Go 网关：
-
-Terminal 2, start the Go gateway:
+Terminal 2:
 
 ```bash
+export LLM_GUARD_MODEL_URL="<UPSTREAM_OPENAI_CHAT_COMPLETIONS_URL>"
+export LLM_GUARD_DASHBOARD_TOKEN="<RANDOM_DASHBOARD_TOKEN>"
 go run ./cmd
 ```
 
-打开以下本地页面：
+Windows PowerShell:
 
-Open the local pages:
-
-- 聊天演示 / Chat demo: `http://localhost:8888/chat.html`
-- 日志看板 / Log dashboard: `http://localhost:8888/index.html`
-
-### 使用启动脚本 / Use the Startup Script
-
-Linux 或容器环境中，如果已安装 Conda：
-
-On Linux or in a container with Conda installed:
-
-```bash
-chmod +x start.sh
-./start.sh
+```powershell
+$env:LLM_GUARD_MODEL_URL = "<UPSTREAM_OPENAI_CHAT_COMPLETIONS_URL>"
+$env:LLM_GUARD_DASHBOARD_TOKEN = "<RANDOM_DASHBOARD_TOKEN>"
+go run ./cmd
 ```
-
-可通过 `LLM_GUARD_WORKSPACE`、`LLM_GUARD_CONDA_ENV`、`LLM_GUARD_ONNX_PORT` 和 `LLM_GUARD_ONNX_HEALTH_URL` 调整脚本行为。ONNX 服务固定绑定回环地址，避免推理端口暴露到外部网络。
-
-Use `LLM_GUARD_WORKSPACE`, `LLM_GUARD_CONDA_ENV`, `LLM_GUARD_ONNX_PORT`, and `LLM_GUARD_ONNX_HEALTH_URL` to customize the script. The ONNX service always binds to loopback so its inference port is not exposed externally.
 
 ### 请求示例 / Request Example
 
@@ -301,184 +289,152 @@ Use `LLM_GUARD_WORKSPACE`, `LLM_GUARD_CONDA_ENV`, `LLM_GUARD_ONNX_PORT`, and `LL
 curl http://localhost:1079/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "your-local-model",
+    "model": "<UPSTREAM_MODEL_NAME>",
     "messages": [
       {"role": "user", "content": "你好，请介绍一下你自己。"}
     ]
   }'
 ```
 
-## API
+### 路由隔离 / Route Isolation
 
-| 方法 / Method | 路径 / Path | 说明 / Description |
+| 端口 / Port | 方法与路径 / Method and path | 说明 / Description |
 | --- | --- | --- |
-| `POST` | `/v1/chat/completions` | 检测后转发聊天请求。 Inspect and forward chat requests. |
-| `POST` | `/v1/upload` | 上传并检测 PDF、TXT 或 Markdown。 Upload and inspect PDF, TXT, or Markdown. |
-| `ANY` | `/v1/*` | 透明转发其他 OpenAI 兼容路由。 Transparently forward other OpenAI-compatible routes. |
-| `GET` | `/api/logs` | 查询本地风险日志。 Read local risk logs. |
-| `POST` | `/api/delete_logs` | 清理风险日志。 Delete risk logs. |
-| `GET` | `/healthz` | 同时检查网关和内部 ONNX 服务。 Check both the gateway and internal ONNX service. |
-| `POST` | `http://localhost:8081/predict` | ONNX 文本分类。 ONNX text classification. |
-| `GET` | `http://localhost:8081/health` | 推理服务健康检查。 Inference health check. |
+| `1079` | `POST /v1/chat/completions` | 检测并转发聊天请求。 Inspect and forward chat requests. |
+| `1079` | `POST /v1/upload` | 检查 PDF、TXT 或 Markdown；图片和 DOCX 返回 `415`。 Inspect PDF, TXT, or Markdown; images and DOCX return `415`. |
+| `1079` | `GET/POST/DELETE /v1/*` | 大小受限的透明代理。 Size-limited transparent proxy. |
+| `1079` | `GET /healthz` | 网关和内部 ONNX 健康检查。 Gateway and internal ONNX health check. |
+| `1079` | `GET /tmp/<random-token>` | 仅在当前上传请求期间可用的临时文件。 Temporary file active only during the current upload request. |
+| `8888` | `GET /chat.html` | 鉴权聊天演示。 Authenticated chat demo. |
+| `8888` | `GET /index.html` | 鉴权日志看板。 Authenticated log dashboard. |
+| `8888` | `GET /api/logs` | 鉴权日志查询，响应不可缓存。 Authenticated non-cacheable log query. |
+| `8888` | `POST /api/delete_logs` | 鉴权日志删除。 Authenticated log deletion. |
+| `8888` | `POST /demo/chat/completions` | 聊天演示专用的受保护代理。 Protected proxy used only by the chat demo. |
+
+两个端口使用独立路由器：1079 不提供看板、日志或静态资源；8888 不提供公开 `/v1/*`。1079 为保持 OpenAI 兼容不额外增加访问令牌，因此应继续绑定回环地址或置于用户自己的 TLS 和访问控制之后。
+
+The ports use independent routers: 1079 exposes no dashboard, logs, or static assets, while 8888 exposes no public `/v1/*`. Port 1079 adds no extra token to preserve OpenAI compatibility, so keep it loopback-only or place it behind your own TLS and access control.
+
+## 技术栈 / Technology Stack
+
+| 层 / Layer | 技术 / Technologies |
+| --- | --- |
+| 网关 / Gateway | Go 1.26.5, `net/http`, YAML v3 |
+| 推理 / Inference | Python 3.12, NumPy 2.5.1, ONNX Runtime 1.27.0, Tokenizers 0.23.1, OpenCC 1.4.1 |
+| 模型训练 / Training | PyTorch, Transformers, BERT Base Chinese |
+| 前端 / Frontend | HTML, CSS, JavaScript, Marked 18.0.7, DOMPurify 3.4.12, Highlight.js 11.11.1, ECharts 6.1.0 |
+| 发布 / Release | Docker Buildx, GHCR, Trivy, Gitleaks, SBOM, GitHub attestations |
+
+前端第三方资产版本、SHA256 和许可证见 `internal/web/static/vendor/vendor-manifest.json` 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+Frontend asset versions, SHA256 values, and licenses are documented in `internal/web/static/vendor/vendor-manifest.json` and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 项目结构 / Project Structure
 
 ```text
 llm-guard-agent/
-├── .github/workflows/            # CI and GHCR release workflows
-├── docker/                       # Container entrypoint and model checksum
-├── cmd/                         # Go application entry point
+├── .github/workflows/             # CI and GHCR release workflows
+├── cmd/                           # Go entry point
 ├── config/
-│   ├── config.example.yaml      # Sanitized configuration template
-│   └── rules.yaml               # Rule-based detection policies
+│   ├── config.example.yaml        # Sanitized configuration template
+│   └── rules.yaml                 # Rule policies
 ├── database/
-│   ├── content_guard_service.py # Loopback-only ONNX inference service
-│   ├── pythroch.py              # Training, evaluation, and ONNX export
-│   ├── ablation_experiment.py   # Ablation evaluation
-│   ├── train_data.csv           # Training data
-│   ├── adversarial_test.csv     # Adversarial evaluation data
-│   ├── labels.txt               # Multi-label class order
-│   ├── requirements-runtime.txt # Minimal container dependencies
-│   └── requirements.txt         # Development and training dependencies
+│   ├── content_guard_service.py   # Loopback-only ONNX service
+│   ├── hf_cache/                  # Offline tokenizer
+│   ├── pythroch.py                # Training and ONNX export
+│   ├── train_data.csv             # Defensive training data
+│   ├── adversarial_test.csv       # Defensive adversarial tests
+│   └── requirements-runtime.txt   # Hashed minimal runtime lock
+├── docker/
+│   ├── entrypoint.sh              # Multi-process container entrypoint
+│   └── content_guard.onnx.sha256  # Public model checksum
 ├── internal/
-│   ├── agent/                   # Proxy, detection, uploads, and logs
-│   ├── config/                  # YAML and environment configuration
-│   ├── multimodal/              # PDF, TXT, and Markdown extraction
-│   ├── rules/                   # Rule matching engine
-│   └── web/templates/           # Dashboard and chat demo
-├── benchmark.py                 # Latency and concurrency benchmark
-├── Dockerfile                   # Multi-stage non-root runtime image
-├── start.sh                     # Linux/Conda startup script
-├── go.mod
+│   ├── agent/                     # Detection, proxy, upload, and logs
+│   ├── config/                    # YAML and environment configuration
+│   ├── health/                    # Combined health check
+│   ├── multimodal/                # PDF/TXT/Markdown extraction
+│   ├── rules/                     # Rule engine
+│   ├── server/                    # Isolated gateway/dashboard routers
+│   └── web/                       # Templates and local static assets
+├── scripts/                       # Model and frontend release utilities
+├── test/frontend/                 # CSP and XSS regression tests
+├── compose.yaml                   # Hardened one-command deployment
+├── Dockerfile                     # Multi-stage non-root image
+├── package-lock.json              # Frontend supply-chain lock
+├── THIRD_PARTY_NOTICES.md
 └── LICENSE
 ```
 
-运行时生成但不提交的文件包括 `config/config.yaml`、`database/content_guard.onnx`、`logs/` 和编译后的二进制。
+Docker 白名单上下文排除训练数据、报告、日志、`.env`、本地配置、Git 历史和构建缓存，仅显式放行发布时重组的 `content_guard.onnx`。
 
-Runtime-generated files excluded from Git include `config/config.yaml`, `database/content_guard.onnx`, `logs/`, and compiled binaries.
+The Docker allowlist context excludes training data, reports, logs, `.env`, local configuration, Git history, and build caches. Only the reconstructed release `content_guard.onnx` is explicitly allowed.
 
-## 发布流程 / Release Process
+## 训练、导出与测试 / Training, Export, and Tests
 
-模型和源码使用独立版本：
+自行训练和导出模型：
 
-The model and source use separate versions:
-
-1. `model-v1` Release 保存 64 MiB ONNX 分片和原始模型 SHA256；模型不进入 Git 历史。 The `model-v1` release stores 64 MiB ONNX parts and the original model SHA256 without adding the model to Git history.
-2. 发布 `v*` 源码 Release 时，GitHub Actions 下载并验证模型。 Publishing a `v*` source release makes GitHub Actions download and verify the model.
-3. 工作流先构建并扫描本地镜像，通过后再推送 GHCR。 The workflow builds and scans a local image before pushing to GHCR.
-4. 发布结果包含语义版本、`latest`、commit SHA、SBOM、来源证明和镜像 digest。 The result includes semantic-version tags, `latest`, commit SHA, SBOM, provenance, and an image digest.
-
-首次发布模型的维护者命令：
-
-Maintainer command for the initial model release:
+Train and export the model:
 
 ```bash
-python scripts/model_release.py split
-gh release create model-v1 \
-  docker/content_guard.onnx.sha256 \
-  --repo Du-professor/llm-guard-agent \
-  --title "Model v1" \
-  --notes "ONNX classifier used by the v1 container image."
-for part in .release-artifacts/model-v1/content_guard.onnx.part-*; do
-  gh release upload model-v1 "$part" \
-    --repo Du-professor/llm-guard-agent
-done
-```
-
-发布源码与镜像：
-
-Publish the source and container:
-
-```bash
-gh release create v1.0.0 \
-  --repo Du-professor/llm-guard-agent \
-  --generate-notes
-```
-
-## 训练、评估与测试 / Training, Evaluation, and Tests
-
-训练与 ONNX 导出：
-
-Training and ONNX export:
-
-```bash
+python -m pip install -r database/requirements.txt
 cd database
 python pythroch.py
 ```
 
-消融实验：
+训练与对抗数据包含用于防护验证的攻击性、违法和敏感样本，不是生产用户数据，只能用于防御研究和授权测试。
 
-Ablation experiment:
+Training and adversarial datasets contain offensive, illegal, and sensitive samples for defensive validation. They are not production user data and must be used only for defensive research and authorized testing.
 
-```bash
-cd database
-python ablation_experiment.py
-```
+本地验证：
 
-Go 测试与构建：
-
-Go tests and build:
+Local verification:
 
 ```bash
 go test ./...
+go test -race ./...
 go build ./...
-```
-
-检查 Docker 模型完整性与本地镜像：
-
-Verify the Docker model and local image:
-
-```bash
-cd database
-sha256sum --check ../docker/content_guard.onnx.sha256
-cd ..
+npm ci --ignore-scripts
+npm run check:frontend
+npm test
+npm audit --registry=https://registry.npmjs.org --audit-level=high
+python -m compileall -q database scripts
 docker build --platform linux/amd64 -t llm-guard-agent:local .
-docker image inspect llm-guard-agent:local
-docker history --no-trunc llm-guard-agent:local
 ```
 
-服务运行后执行基准测试：
+GitHub CI 还执行 `govulncheck`、`pip-audit`、Gitleaks 和 Trivy。发布工作流校验七个模型分片与最终 SHA256，生成 SBOM、provenance 和不可变镜像 digest。
 
-Run the benchmark after both services are available:
-
-```bash
-python benchmark.py
-```
+GitHub CI additionally runs `govulncheck`, `pip-audit`, Gitleaks, and Trivy. The release workflow verifies all seven model parts and the final SHA256, then emits an SBOM, provenance, and immutable image digest.
 
 ## 安全说明 / Security
 
-- 不要提交 `config/config.yaml`、`.env`、API 密钥、Token、密码、私钥或真实基础设施地址。
-- 不要通过 Docker `ARG`、Dockerfile `ENV` 或镜像层注入凭证；仅在运行容器时传入。
-- 风险日志可能包含用户输入和来源 IP。`logs/` 已被忽略，发布或共享前仍应主动检查。
-- GHCR 镜像和 `model-v1` Release 公开，因此 ONNX 模型可被任何人下载。
-- 镜像以非 root 用户运行，ONNX 服务仅在容器内部监听；建议继续使用只读根文件系统和临时日志目录。
-- 训练集与对抗测试集包含用于检测验证的攻击性、违法及敏感文本，仅应用于防护研究与授权测试。
-- 当前 Web 页面和日志 API 没有生产级身份认证，不应直接对公网开放。
-- 若发现安全问题，请不要公开披露可利用细节，应通过 GitHub Security Advisory 私下报告。
+- 真实 API Key、Token、密码、数据库连接串和基础设施地址只能通过运行时环境变量或被忽略的本地配置注入。
+- 不要通过 Docker `ARG`、Dockerfile `ENV`、镜像标签或构建日志传入凭证。
+- 控制台日志不记录用户输入、模型输出、来源 IP、User-Agent、上游 URL、响应正文或原始上游错误。
+- 风险日志会保存被拦截内容和来源 IP；单条内容最多保留 64 KiB，目录权限为 `0700`、文件为 `0600`，看板响应为 `no-store`。
+- 浏览器聊天历史和模型选择保存在该本地站点的 `localStorage` 中。共享浏览器配置前请清除站点数据。
+- 持久化 `/app/logs` 后应按敏感数据卷管理，限制访问并设置保留周期。
+- 公开 GHCR 镜像和 `model-v1` Release 意味着 ONNX 模型可被任何人下载。
+- 发现漏洞时请通过 GitHub Security Advisory 私下报告，不要在公开 Issue 中披露可利用细节。
 
-- Never commit `config/config.yaml`, `.env`, API keys, tokens, passwords, private keys, or real infrastructure addresses.
-- Never inject credentials through Docker `ARG`, Dockerfile `ENV`, or image layers; provide them only when starting a container.
-- Risk logs may contain user input and source IP addresses. `logs/` is ignored, but must still be reviewed before publishing or sharing.
-- The GHCR image and `model-v1` release are public, so anyone can download the ONNX model.
-- The image runs as a non-root user and ONNX listens only inside the container; keep the root filesystem read-only and logs ephemeral where possible.
-- Training and adversarial datasets contain offensive, illegal, and sensitive text for detection validation. Use them only for defensive research and authorized testing.
-- The current dashboard and log APIs do not provide production-grade authentication and must not be exposed directly to the public Internet.
-- Report security issues privately through a GitHub Security Advisory instead of publicly disclosing exploitable details.
+- Real API keys, tokens, passwords, database connection strings, and infrastructure addresses must be injected only through runtime environment variables or ignored local configuration.
+- Never pass credentials through Docker `ARG`, Dockerfile `ENV`, image labels, or build logs.
+- Console logs exclude user input, model output, source IPs, User-Agent values, upstream URLs, response bodies, and raw upstream errors.
+- Risk logs retain blocked content and source IPs, capped at 64 KiB per content field. Directories use `0700`, files use `0600`, and dashboard responses use `no-store`.
+- Browser chat history and model selection are stored in this local site's `localStorage`. Clear site data before sharing a browser profile.
+- Treat a persistent `/app/logs` mount as sensitive, restrict access, and define retention.
+- The public GHCR image and `model-v1` release make the ONNX model downloadable by anyone.
+- Report vulnerabilities privately through GitHub Security Advisories, not public issues.
 
 ## 贡献指南 / Contributing
 
 1. Fork 仓库并从 `main` 创建功能分支。 Fork the repository and create a feature branch from `main`.
-2. 保持改动聚焦，并为行为变化补充测试。 Keep changes focused and add tests for behavior changes.
-3. 运行 Go 测试、构建和相关 Python 检查。 Run Go tests, the build, and relevant Python checks.
-4. 确认提交中不含模型、日志、凭证或本地配置。 Verify that no models, logs, credentials, or local configuration are staged.
-5. 提交 Pull Request，说明问题、方案和验证结果。 Open a pull request describing the problem, solution, and verification.
-
-提交信息建议使用清晰的祈使句，例如 `Add environment-based configuration`。
-
-Use clear imperative commit messages, for example `Add environment-based configuration`.
+2. 保持修改聚焦，并为安全或行为变化添加回归测试。 Keep changes focused and add regression tests for security or behavior changes.
+3. 执行 Go、Python、前端和相关容器检查。 Run the Go, Python, frontend, and relevant container checks.
+4. 确认暂存区不含模型、日志、凭证、`.env` 或本地配置。 Confirm the staging area contains no model, logs, credentials, `.env`, or local configuration.
+5. 提交 Pull Request，说明问题、实现和验证结果。 Open a pull request describing the problem, implementation, and verification.
 
 ## 许可证 / License
 
-本项目采用 [MIT License](LICENSE)。
+本项目采用 [MIT License](LICENSE)。第三方组件保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE). Third-party components retain their respective licenses as documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -2,13 +2,14 @@ package rules
 
 import (
 	"fmt"
-	"gopkg.in/yaml.v3"
 	"os"
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
-var debug = true // 可通过配置控制
+var debug = false
 
 type Rule struct {
 	Type        string `yaml:"type"` // input / output / filename
@@ -66,7 +67,7 @@ func Match(text, typ string) (string, bool) {
 			matched, err := regexp.MatchString(pattern, text)
 			if err == nil && matched {
 				if debug {
-					fmt.Printf("[命中正则规则] 规则:%s 内容:%s\n", kw, text)
+					fmt.Printf("[规则检测] 命中正则规则\n")
 				}
 				return kw, true
 			}
@@ -74,7 +75,7 @@ func Match(text, typ string) (string, bool) {
 			// 忽略大小写包含匹配
 			if strings.Contains(lowerText, strings.ToLower(kw)) {
 				if debug {
-					fmt.Printf("[命中字符串规则] 规则:%s 内容:%s\n", kw, text)
+					fmt.Printf("[规则检测] 命中字符串规则\n")
 				}
 				return kw, true
 			}

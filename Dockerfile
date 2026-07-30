@@ -23,23 +23,28 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY database/requirements-runtime.txt /tmp/requirements-runtime.txt
-RUN python -m pip install --no-cache-dir --requirement /tmp/requirements-runtime.txt \
+RUN python -m pip install --no-cache-dir --no-deps --require-hashes \
+        --requirement /tmp/requirements-runtime.txt \
     && rm -f /tmp/requirements-runtime.txt
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin app \
-    && mkdir -p /app/config /app/database /app/docker /app/internal/web/templates /app/logs \
-    && chown -R app:app /app
+    && mkdir -p /app/config /app/database /app/docker \
+        /app/internal/web/templates /app/internal/web/static /app/logs \
+    && chown app:app /app/logs \
+    && chmod 0700 /app/logs
 
 WORKDIR /app
-COPY --from=go-builder --chown=app:app /out/llm-guard-agent /app/llm-guard-agent
-COPY --chown=app:app config/config.example.yaml /app/config/config.yaml
-COPY --chown=app:app config/rules.yaml /app/config/rules.yaml
-COPY --chown=app:app internal/web/templates /app/internal/web/templates
-COPY --chown=app:app database/content_guard_service.py /app/database/content_guard_service.py
-COPY --chown=app:app database/content_guard.onnx /app/database/content_guard.onnx
-COPY --chown=app:app database/hf_cache /app/database/hf_cache
-COPY --chown=app:app database/labels.txt /app/database/labels.txt
-COPY --chown=app:app --chmod=0555 docker/entrypoint.sh /app/docker/entrypoint.sh
+COPY --from=go-builder --chmod=0555 /out/llm-guard-agent /app/llm-guard-agent
+COPY config/config.example.yaml /app/config/config.yaml
+COPY config/rules.yaml /app/config/rules.yaml
+COPY internal/web/templates /app/internal/web/templates
+COPY internal/web/static /app/internal/web/static
+COPY database/content_guard_service.py /app/database/content_guard_service.py
+COPY database/content_guard.onnx /app/database/content_guard.onnx
+COPY database/hf_cache /app/database/hf_cache
+COPY database/labels.txt /app/database/labels.txt
+COPY --chmod=0555 docker/entrypoint.sh /app/docker/entrypoint.sh
+COPY LICENSE THIRD_PARTY_NOTICES.md /app/
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

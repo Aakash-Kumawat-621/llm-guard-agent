@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+umask 077
+
 WORKSPACE="${LLM_GUARD_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 CONDA_ENV="${LLM_GUARD_CONDA_ENV:-llm_env}"
 ONNX_PORT="${LLM_GUARD_ONNX_PORT:-8081}"

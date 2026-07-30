@@ -1,0 +1,22 @@
+name: llm-guard-agent
+
+services:
+  guard:
+    image: ghcr.io/du-professor/llm-guard-agent:latest
+    container_name: llm-guard-agent
+    env_file:
+      - path: .env
+        required: true
+    ports:
+      - "127.0.0.1:1079:1079"
+      - "127.0.0.1:8888:8888"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+      - /app/logs:rw,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 20s

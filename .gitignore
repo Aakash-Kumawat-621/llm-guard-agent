@@ -28,6 +28,10 @@ __pycache__/
 .venv/
 venv/
 
+# Frontend dependency cache
+node_modules/
+npm-debug.log*
+
 # Generated model files
 *.onnx
 *.pt
