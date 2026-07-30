@@ -61,7 +61,7 @@ jobs:
       - name: Scan Git content for secrets
         shell: bash
         run: |
-          go install github.com/gitleaks/gitleaks/v8@v8.24.3
+          go install github.com/zricethezav/gitleaks/v8@v8.24.3
           "$(go env GOPATH)/bin/gitleaks" detect \
             --source . \
             --no-banner \
