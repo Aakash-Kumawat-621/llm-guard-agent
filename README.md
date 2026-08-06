@@ -10,6 +10,27 @@ LLM Guard Agent 部署在客户端和上游模型之间。聊天请求先经过�
 
 LLM Guard Agent sits between clients and an upstream model. Chat requests pass through text normalization, ONNX classification, and rule inspection. Risky requests receive an OpenAI-compatible blocking response; safe requests are forwarded to the user-configured upstream endpoint. A Basic-Auth-protected chat demo and risk dashboard are included.
 
+### 系统架构 / System architecture
+
+下图展示客户端适配、Go 代理网关、六阶段检测流水线、ONNX 推理服务、
+YAML 规则库、审计日志和鉴权看板之间的关系。图中 ONNX 端口 `8001`
+为早期示意值；当前默认配置使用仅监听回环地址的 `8081`，且不对外发布。
+
+The diagram shows how client adapters, the Go proxy, the six-stage detection
+pipeline, the ONNX inference service, YAML rules, audit logs, and the
+authenticated dashboard work together. The `8001` ONNX port shown in the
+diagram is an earlier illustrative value. The current default is loopback-only
+`8081`, which is not published externally.
+
+![LLM Guard Agent system architecture showing client adapters, the Go gateway, the detection pipeline, ONNX inference, rules, logs, and the dashboard](docs/images/llm-guard-system-architecture.png)
+
+### 请求流程 / Request flow
+
+下方流程图概括安全网关对单次请求的规范化、混合检测、拦截或转发路径。
+
+The following flowchart summarizes normalization, hybrid inspection, and the
+block-or-forward path for one request.
+
 ```mermaid
 flowchart LR
     A["Client / 客户端"] --> B["Go gateway :1079 / 安全网关"]
