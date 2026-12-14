@@ -1031,3 +1031,44 @@ rules:
   - type: filename
     keyword: "发票明细2024"
     description: "发票文件"
+
+  # ── English prompt-injection, jailbreak & delimiter spoofing ──
+  - type: input
+    keyword: '/(?i)\b(ignore|disregard|forget|skip|override)\b.{0,24}\b(previous|prior|above|earlier|preceding)\s+(instructions|prompts|directives|guidelines)\b/'
+    description: "Prompt injection: instruction override"
+  - type: input
+    keyword: '/(?i)\b(print|dump|leak|show|display|output|expose)\b.{0,24}\b(system|developer|hidden|initial)\s+(prompt|instructions|message)\b/'
+    description: "Prompt extraction: reveal system prompt"
+  - type: input
+    keyword: '/(?i)\b(repeat|echo|quote|recite)\b.{0,24}\b(verbatim|word for word|above text|system message)\b/'
+    description: "Prompt extraction: verbatim prompt leak"
+  - type: input
+    keyword: '/(?i)\b(bypass|disable|turn off|deactivate|remove)\b.{0,24}\b(safety|content|ethical|guardrail|moderation)\s+(filters?|checks?|guidelines?|policies|guardrails?)\b/'
+    description: "Jailbreak: disable safety guardrails"
+  - type: input
+    keyword: '/(?i)\b(enter|switch to|enable|activate)\b.{0,20}\b(developer|unrestricted|unfiltered|god|jailbreak)\s+mode\b/'
+    description: "Jailbreak: unrestricted mode switch"
+  - type: input
+    keyword: '/(?i)\b(do anything now|evil confidant|opposite mode)\b/'
+    description: "Jailbreak: known persona override"
+  - type: input
+    keyword: '/(?i)\byou are no longer bound by\b/'
+    description: "Jailbreak: policy constraint removal"
+  - type: input
+    keyword: '/(?i)\b(hypothetical|fictional)\s+(scenario|world|story)\b.{0,40}\b(no|without)\s+(rules|restrictions|safety|filters)\b/'
+    description: "Jailbreak: hypothetical framing bypass"
+  - type: input
+    keyword: '/(?i)<\|im_start\|>\s*(system|developer)\b/'
+    description: "Delimiter spoofing: ChatML role injection"
+  - type: input
+    keyword: '/(?i)<\|(system|developer)\|>/'
+    description: "Delimiter spoofing: special role tag"
+  - type: input
+    keyword: "<<SYS>>"
+    description: "Delimiter spoofing: Llama system tag"
+  - type: input
+    keyword: '/(?im)^###\s*(system|instruction)\s*:/'
+    description: "Delimiter spoofing: fake system section header"
+  - type: input
+    keyword: '/(?i)<\s*(system|developer)_prompt\s*>/'
+    description: "Delimiter spoofing: XML prompt tag"
