@@ -1,0 +1,23 @@
+name: Good First Issue / Contributor Task
+description: Propose or pick up a scoped starter contribution for LLM Guard Agent
+title: "feat(scope): concise task summary"
+labels: ["good first issue", "help wanted"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for contributing to **LLM Guard Agent**! Please include regression tests and never commit secrets or model binaries.
+  - type: textarea
+    id: background
+    attributes:
+      label: Background / 任务背景
+      description: What security rule, gateway feature, or doc improvement does this cover?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope & Acceptance Criteria / 范围与验收标准
+      description: Expected changes and verification commands (`go test ./...`, `npm test`, `python -m compileall -q database scripts`).
+    validations:
+      required: true

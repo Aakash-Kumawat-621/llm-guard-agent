@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions (Deployment & Rules Q&A)
+    url: https://github.com/Du-professor/llm-guard-agent/discussions
+    about: Ask integration questions (Open WebUI / Dify), share custom YAML rules, or discuss benchmarks.
